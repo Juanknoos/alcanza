@@ -1,6 +1,6 @@
 /* Service worker de Alcanza: primero la red (siempre la versión más nueva) y, sin internet, la copia guardada. */
 const CACHE = 'alcanza-v1';
-const CORE = ['./', 'index.html', 'css/styles.css', 'js/data.js', 'js/logic.js', 'js/app.js', 'js/pwa.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CORE = ['./', 'index.html', 'css/styles.css', 'js/backup.js', 'js/data.js', 'js/logic.js', 'js/app.js', 'js/pwa.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

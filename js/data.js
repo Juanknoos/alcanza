@@ -13,14 +13,14 @@ const SyncConfig = {
   clear() { try { localStorage.removeItem('alcanza-sync'); } catch {} }
 };
 const GoogleSheetsService = {
-  async call(action, state) {
-    const c = SyncConfig.get(); let j;
+  async call(action, state, cfg) {
+    const c = cfg || SyncConfig.get(); let j;
     const r = await fetch(c.url, { method: 'POST', body: JSON.stringify({ token: c.token, action, state }) }); // texto plano: sin preflight CORS
     try { j = await r.json(); } catch { throw new Error('Respuesta inválida: revisa que el acceso de la implementación sea "Cualquier usuario"'); }
     this.info = j.info || '';
     if (!j.ok) throw new Error(j.error === 'Clave incorrecta' ? 'La clave no coincide con la de Code.gs (revisa mayúsculas, espacios y que no sea la clave de ejemplo)' : (j.error || 'Error desconocido')); return j.state;
   },
-  pull() { return this.call('load'); }, push(s) { return this.call('save', s); }, test(tz) { return this.call('test', tz); }
+  pull(cfg) { return this.call('load', undefined, cfg); }, push(s) { return this.call('save', s); }, test(tz) { return this.call('test', tz); }
 };
 const DataService = {
   onStatus: null,
@@ -29,13 +29,13 @@ const DataService = {
   async load() {
     const local = await LocalStorageService.load(); if (!SyncConfig.get()) return local;
     try { const r = await GoogleSheetsService.pull(); this.mark(true);
-      if (r && (r.updatedAt || 0) > (local.updatedAt || 0)) { await LocalStorageService.save(r); return { ...DEFAULT_STATE(), ...r }; }
+      if (r && (r.updatedAt || 0) > (local.updatedAt || 0)) { BackupService.add(local, 'Antes de traer datos de la hoja'); await LocalStorageService.save(r); return { ...DEFAULT_STATE(), ...r }; }
       if ((local.updatedAt || 0) > ((r && r.updatedAt) || 0)) this.queue(local);
     } catch (e) { this.mark(false, e); } return local;
   },
   async pullIfNewer(s) { if (!SyncConfig.get() || this.t) return null;
     try { const r = await GoogleSheetsService.pull(); this.mark(true);
-      if (r && (r.updatedAt || 0) > (s.updatedAt || 0)) { await LocalStorageService.save(r); return { ...DEFAULT_STATE(), ...r }; }
+      if (r && (r.updatedAt || 0) > (s.updatedAt || 0)) { BackupService.add(s, 'Antes de traer datos de la hoja'); await LocalStorageService.save(r); return { ...DEFAULT_STATE(), ...r }; }
     } catch (e) { this.mark(false, e); } return null; },
   async save(s) { s.updatedAt = Date.now(); s.reminders = { ...(s.reminders || {}), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }; await LocalStorageService.save(s); this.queue(s); }
 };

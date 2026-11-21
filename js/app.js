@@ -123,7 +123,7 @@ const VIEWS = {
       <button class="big-btn">${ic('save')}Guardar cambios</button></form>
       <div class="sec">${ic('account_balance_wallet')}Saldo real actual</div><form class="card" data-form="balance"><div class="lbl">Tu saldo en cuenta ahora mismo</div><div class="field">$<input name="b" type="number" step="any" inputmode="decimal" value="${S.balance}" aria-label="Saldo real"></div>
       <p class="sub" style="margin:0 0 12px">Actualízalo cuando no coincida con tu dinero real.</p><button class="big-btn dark">${ic('sync')}Actualizar saldo</button></form>
-      ${catSection()}${syncSection()}${remSection()}<div class="sec">${ic('shield')}Copia de seguridad y privacidad</div><div class="card"><p class="sub" style="margin:0">Tus datos viven solo en este dispositivo. Puedes exportarlos o restaurarlos cuando quieras.</p>
+      ${catSection()}${syncSection()}${remSection()}${backupSection()}<div class="sec">${ic('shield')}Copia de seguridad y privacidad</div><div class="card"><p class="sub" style="margin:0">Tus datos viven solo en este dispositivo. Puedes exportarlos o restaurarlos cuando quieras.</p>
       <button class="li" data-act="export"><span class="ico">${ic('download')}</span><div><b>Exportar datos</b><small>Descarga JSON local</small></div>${ic('chevron_right')}</button>
       <label class="li" style="cursor:pointer"><span class="ico">${ic('upload')}</span><div><b>Importar respaldo</b><small>Restaurar historial previo</small></div>${ic('chevron_right')}<input type="file" id="imp" accept=".json" hidden></label>
       <button class="li danger" data-act="reset"><span class="ico">${ic('delete_forever')}</span><div><b>Borrar todos los datos</b><small style="color:var(--err)">Reiniciar base local de Alcanza</small></div>${ic('warning')}</button></div>
@@ -175,6 +175,13 @@ function daysCard() {
     <div class="wk">${periodDays(e).map(d => `<button class="wd ${S.worked[iso(d)] ? 'on' : ''} ${iso(d) === iso(t) ? 'today' : ''}" data-act="work" data-d="${iso(d)}" aria-pressed="${!!S.worked[iso(d)]}" aria-label="${DAYS[d.getDay()]} ${d.getDate()}"><small>${DAYS[d.getDay()][0].toUpperCase()}</small><b>${d.getDate()}</b></button>`).join('')}</div>
     <div class="top" style="margin-top:12px"><span class="sub">${n} ${n === 1 ? 'día' : 'días'} × ${money(S.income.daily)}</span><b>${money(n * S.income.daily)}</b></div></div>`;
 }
+function backupSection() {
+  const list = BackupService.list(), when = t => new Date(t).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
+  const lx = +localStorage.getItem('alcanza-export') || 0, days = lx ? Math.floor((Date.now() - lx) / 864e5) : null;
+  return `<div class="sec">${ic('history')}Copias automáticas</div><div class="card"><p class="sub" style="margin:0 0 6px">Se guardan solas una vez al día y antes de reemplazar o borrar datos. Si algo sale mal, restaura una desde aquí.</p>
+    ${list.map(b => `<div class="mvr" style="background:var(--low);margin-top:8px"><div style="flex:1;min-width:0"><b>${esc(b.reason)}</b><div class="sub">${when(b.at)}</div><div class="sub">${describeState(b.state)}</div></div><button class="soft" data-act="restore" data-id="${b.id}">Restaurar</button></div>`).join('') || '<p class="sub">Aún no hay copias; se crearán solas.</p>'}
+    <p class="sub" style="margin:12px 0 0">Última copia exportada a un archivo: ${days === null ? 'nunca' : days === 0 ? 'hoy' : 'hace ' + days + ' días'}.${days === null || days > 14 ? ' Conviene exportar una de vez en cuando.' : ''}</p></div>`;
+}
 function syncSection() {
   const c = SyncConfig.get(), hora = c && c.lastSync ? new Date(c.lastSync).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
   return `<div class="sec">${ic('cloud_sync')}Sincronización <em>${c ? 'Conectado' : 'Sin conectar'}</em></div><form class="card" data-form="sync">
@@ -185,14 +192,28 @@ function syncSection() {
     <button class="big-btn">${ic('sync')}${c ? 'Guardar y sincronizar' : 'Conectar y sincronizar'}</button>
     ${c ? `<button type="button" class="li danger" data-act="syncoff"><span class="ico">${ic('cloud_off')}</span><div><b>Desconectar</b><small style="color:var(--err)">Tus datos locales se conservan</small></div></button>` : ''}</form>`;
 }
+let pendingConn = null;
 async function connect(url, token) {
   if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) return toast('La URL debe terminar en /exec');
-  SyncConfig.set({ url, token }); toast('Conectando…');
+  const cfg = { url, token }; toast('Conectando…');
   try {
-    const r = await GoogleSheetsService.pull(), hasLocal = S.payments.length || S.templates.length || S.balance || S.income.amount || S.income.daily;
-    if (r && (r.payments || r.updatedAt) && (!hasLocal || confirm('Ya hay datos en tu hoja de Google.\n\nAceptar: usar los de la hoja (reemplaza los de este dispositivo).\nCancelar: reemplazar la hoja con los de este dispositivo.'))) S = { ...DEFAULT_STATE(), ...r };
+    const r = await GoogleSheetsService.pull(cfg);
+    if (hasData(r) && hasData(S)) { pendingConn = { cfg, remote: r }; return openChoose(); }   // hay datos en los dos lados: elige el usuario
+    SyncConfig.set(cfg); if (hasData(r)) S = { ...DEFAULT_STATE(), ...r };
     ensureMonths(S); await done('Sincronización conectada');
-  } catch (e) { SyncConfig.clear(); toast('No se pudo conectar: ' + e.message); render(); }
+  } catch (e) { toast('No se pudo conectar: ' + e.message); render(); }
+}
+function openChoose() {
+  const { remote } = pendingConn, when = t => t ? new Date(t).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : 'sin fecha';
+  const hojaNueva = (remote.updatedAt || 0) > (S.updatedAt || 0), tag = '<span class="badge" style="margin-left:6px">Más reciente</span>';
+  $('#sheet').innerHTML = `<div class="panel" role="dialog" aria-label="Elegir datos"><div class="top" style="margin-bottom:6px"><h2>¿Qué datos conservas?</h2><button class="soft" data-act="cancelconn" aria-label="Cancelar">${ic('close')}</button></div>
+    <p class="sub" style="margin:0 0 12px">Hay datos distintos en los dos lugares. Elige cuáles usar; los otros se guardan como copia en Ajustes por si te arrepientes.</p>
+    <div class="card"><b>${ic('smartphone')} Este dispositivo</b>${hojaNueva ? '' : tag}<div class="sub">${describeState(S)}</div><div class="sub">Última modificación: ${when(S.updatedAt)}</div>
+      <button class="big-btn dark" style="margin-top:10px" data-act="usephone">Usar los de este dispositivo</button></div>
+    <div class="card"><b>${ic('cloud')} Hoja de Google</b>${hojaNueva ? tag : ''}<div class="sub">${describeState(remote)}</div><div class="sub">Última modificación: ${when(remote.updatedAt)}</div>
+      <button class="big-btn" style="margin-top:10px" data-act="usehoja">Usar los de la hoja</button></div>
+    <button class="soft" style="width:100%" data-act="cancelconn">Cancelar, no cambiar nada</button></div>`;
+  $('#sheet').classList.add('open');
 }
 function render() {
   const wide = matchMedia('(min-width:1100px)').matches; if (wide && tab === 'libreta') tab = 'pagos';
@@ -275,7 +296,7 @@ const actions = {
   tedit: d => openEdit('tpl', d.id), editpay: d => openEdit('pay', d.id), edittx: d => openEdit('tx', d.id),
   ttoggle: d => { const x = tpl(d.id); x.active = !x.active; if (x.active) ensureMonths(S); done(); },
   tdel: d => { const x = tpl(d.id); if (!confirm(`¿Eliminar "${x.name}" y sus pagos pendientes? Los ya pagados se conservan.`)) return; S.templates = S.templates.filter(t => t !== x); S.payments = S.payments.filter(p => !(p.templateId === x.id && p.status === 'pending')); done(); },
-  export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' })); a.download = 'alcanza-' + iso(today()) + '.json'; a.click(); },
+  export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' })); a.download = 'alcanza-' + iso(today()) + '.json'; a.click(); try { localStorage.setItem('alcanza-export', String(Date.now())); } catch {} render(); },
   add: () => openAdd(tab === 'gastos' ? 'gasto' : 'pago'), addm: d => openAdd(d.m), addf: () => openAdd('pago', true), pvset: d => { pv = d.v; render(); },
   qcat: d => { qa.cat = d.id; document.querySelectorAll('.qc').forEach(b => b.classList.toggle('on', b.dataset.id === d.id)); },
   key: d => { let e = qa.expr; const k = d.k;
@@ -305,15 +326,23 @@ const actions = {
     done('Listo'); },
   ndel: d => { if (confirm('¿Eliminar esta anotación?')) { S.notes = S.notes.filter(x => x.id !== d.id); done(); } },
   remtest: async () => { try { toast('Creando aviso de prueba…'); toast(await GoogleSheetsService.test(Intl.DateTimeFormat().resolvedOptions().timeZone), 7000); } catch (e) { toast('No se pudo: ' + e.message, 6000); } },
+  usehoja: () => { const { cfg, remote } = pendingConn; BackupService.add(S, 'Datos de este dispositivo antes de usar los de la hoja'); S = { ...DEFAULT_STATE(), ...remote };
+    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('Datos de la hoja cargados'); },
+  usephone: () => { const { cfg, remote } = pendingConn; BackupService.add(remote, 'Datos de la hoja antes de reemplazarlos');
+    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('La hoja se actualizó con los datos de este dispositivo'); },
+  cancelconn: () => { pendingConn = null; closeSheet(); toast('Conexión cancelada. No se cambió nada.'); },
+  restore: d => { const b = BackupService.list().find(x => x.id === d.id);
+    if (!b || !confirm(`¿Restaurar la copia del ${new Date(b.at).toLocaleString('es-CO')}? Tus datos actuales se guardarán como copia antes de reemplazarlos.`)) return;
+    BackupService.add(S, 'Antes de restaurar una copia'); S = { ...DEFAULT_STATE(), ...JSON.parse(JSON.stringify(b.state)) }; ensureMonths(S); done('Copia restaurada'); },
   syncoff: () => { SyncConfig.clear(); render(); toast('Desconectado'); },
-  reset: () => { if (confirm('Se borrará todo' + (SyncConfig.get() ? ', también en tu hoja de Google' : '') + '. ¿Continuar?')) { S = DEFAULT_STATE(); done('Datos borrados'); } }
+  reset: () => { if (confirm('Se borrará todo' + (SyncConfig.get() ? ', también en tu hoja de Google' : '') + '. ¿Continuar?')) { BackupService.add(S, 'Antes de borrar todos los datos'); S = DEFAULT_STATE(); done('Datos borrados (queda una copia en Ajustes)'); } }
 };
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
   const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b.dataset); else if (e.target.id === 'sheet') closeSheet();
 });
 document.addEventListener('change', async e => { if (e.target.id !== 'imp') return;
-  try { S = { ...DEFAULT_STATE(), ...JSON.parse(await e.target.files[0].text()) }; ensureMonths(S); done('Copia importada'); } catch { toast('Archivo no válido'); } });
+  try { const imp = JSON.parse(await e.target.files[0].text()); BackupService.add(S, 'Antes de importar un archivo'); S = { ...DEFAULT_STATE(), ...imp }; ensureMonths(S); done('Copia importada'); } catch { toast('Archivo no válido'); } });
 document.addEventListener('submit', e => {
   e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)), k = e.target.dataset.form;
   if (k === 'newpay') { const amount = parseFloat(v.amount), d = parse(v.due), name = v.name.trim(); closeSheet();
@@ -348,5 +377,5 @@ document.addEventListener('visibilitychange', async () => { if (document.hidden 
   const r = await DataService.pullIfNewer(S); if (r) S = r;
   const n = S.payments.length; ensureMonths(S); if (S.payments.length !== n) await save(); render(); });
 window.onerror = (m, u, l) => { $('#view').innerHTML = `<p style="color:#ba1a1a">Error: ${m} (línea ${l})</p>`; };
-(async () => { S = await DataService.load(); const n0 = S.payments.length; ensureMonths(S); if (S.payments.length !== n0) await save();
+(async () => { S = await DataService.load(); BackupService.daily(S); const n0 = S.payments.length; ensureMonths(S); if (S.payments.length !== n0) await save();
   DataService.onStatus = () => { if (tab === 'ajustes' && !document.activeElement.matches('input')) render(); }; window.dispatchEvent(new Event('hashchange')); })();
