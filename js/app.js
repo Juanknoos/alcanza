@@ -7,16 +7,19 @@ const save = () => DataService.save(S);
 const toast = (t, ms = 2400) => { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), ms); };
 const TABS = [['pagos','Pagos','check_circle'],['gastos','Gastos','donut_large'],['metas','Metas','flag'],['proyeccion','Proyección','trending_up'],['libreta','Libreta','sticky_note_2'],['ajustes','Ajustes','tune']];
 
-let gp = 'mes', goff = 0, qa = null, openRow = null, collapsed = {};
+let gp = 'mes', goff = 0, gcat = null, qa = null, openRow = null, collapsed = {};
 const isCol = (k, n) => k in collapsed ? collapsed[k] : (k === 'paid' || (k === 'later' && n > 3));
 const ICONS = [['label','Etiqueta'],['restaurant','Comida'],['shopping_cart','Compras'],['directions_bus','Transporte'],['home','Hogar'],['favorite','Salud'],['sports_esports','Ocio'],['checkroom','Ropa'],['school','Estudio'],['pets','Mascotas'],['local_gas_station','Gasolina'],['redeem','Regalos'],['more_horiz','Otros']];
 const catInfo = id => id === 'pagos' ? { name: 'Pagos', icon: 'receipt_long', color: '#0f7b5f' } : id === 'ingreso' ? { name: 'Ingreso', icon: 'payments', color: '#2f9e44' } : S.categories.find(c => c.id === id) || { name: 'Otros', icon: 'more_horiz', color: '#868e96' };
 function evalExpr(t) { t = String(t).replace(/[+\-*/.]+$/, '').replace(/(^|[+\-*/])0+(?=\d)/g, '$1'); if (!t || !/^[\d+\-*/.]+$/.test(t)) return NaN;
   try { const v = Function('"use strict";return (' + t + ')')(); return isFinite(v) ? v : NaN; } catch { return NaN; } }
-function gRange() { const t = today(); let a, b, label;
-  if (gp === 'dia') { a = b = add(t, goff); label = goff === 0 ? 'Hoy' : goff === -1 ? 'Ayer' : dlabel(iso(a)); }
-  else if (gp === 'semana') { a = add(t, -((t.getDay() + 6) % 7) + 7 * goff); b = add(a, 6); label = `${dshort(iso(a))} – ${dshort(iso(b))}`; }
-  else { a = new Date(t.getFullYear(), t.getMonth() + goff, 1); b = new Date(t.getFullYear(), t.getMonth() + goff + 1, 0); label = cap(MONTHS[a.getMonth()]) + ' ' + a.getFullYear(); }
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const tint = (h, al) => `rgba(${hexRgb(h).join(',')},${al})`;
+const shade = (h, f) => `rgb(${hexRgb(h).map(v => Math.round(v * (1 - f))).join(',')})`;
+function gRange(off = goff) { const t = today(); let a, b, label;
+  if (gp === 'dia') { a = b = add(t, off); label = off === 0 ? 'Hoy' : off === -1 ? 'Ayer' : dlabel(iso(a)); }
+  else if (gp === 'semana') { a = add(t, -((t.getDay() + 6) % 7) + 7 * off); b = add(a, 6); label = `${dshort(iso(a))} – ${dshort(iso(b))}`; }
+  else { a = new Date(t.getFullYear(), t.getMonth() + off, 1); b = new Date(t.getFullYear(), t.getMonth() + off + 1, 0); label = cap(MONTHS[a.getMonth()]) + ' ' + a.getFullYear(); }
   return [iso(a), iso(b), label]; }
 function gItems(from, to) { const inr = d => d >= from && d <= to;
   const tx = S.transactions.filter(x => inr(x.date)).map(x => ({ kind: 'tx', id: x.id, date: x.date, type: x.type, amount: x.amount, cat: x.cat, note: x.note }));
@@ -74,17 +77,31 @@ const VIEWS = {
       <button class="go" style="margin-top:10px;width:100%;justify-content:center">${ic('add')}Proyectar</button></form>`;
   },
   gastos() {
-    const [from, to, label] = gRange(), items = gItems(from, to), exp = items.filter(i => i.type === 'expense'), inc = items.filter(i => i.type === 'income'), total = sum(exp);
-    const by = {}; exp.forEach(i => by[i.cat] = (by[i.cat] || 0) + i.amount);
-    const parts = Object.entries(by).sort((a, b) => b[1] - a[1]); let acc = 0;
-    const segs = parts.map(([c, v]) => { const p = v / total * 100, x = `<circle cx="18" cy="18" r="15.9155" fill="none" stroke="${catInfo(c).color}" stroke-width="5" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${25 - acc}"/>`; acc += p; return x; }).join('');
-    const dayTot = {}; exp.forEach(i => dayTot[i.date] = (dayTot[i.date] || 0) + i.amount);
-    let last = ''; const list = items.map(i => { let h = ''; if (i.date !== last) { last = i.date; h = `<div class="top" style="margin:16px 4px 8px"><b>${dlabel(i.date)}</b><span class="sub">${dayTot[i.date] ? '-' + money(dayTot[i.date]) : ''}</span></div>`; } return h + rowTx(i); }).join('');
+    const [from, to, label] = gRange(), [pf, pt, plabel] = gRange(goff - 1);
+    const items = gItems(from, to), prev = gItems(pf, pt);
+    const exp = items.filter(i => i.type === 'expense'), inc = items.filter(i => i.type === 'income'), total = sum(exp), totalPrev = sum(prev.filter(i => i.type === 'expense'));
+    const by = {}, byPrev = {}; exp.forEach(i => by[i.cat] = (by[i.cat] || 0) + i.amount); prev.filter(i => i.type === 'expense').forEach(i => byPrev[i.cat] = (byPrev[i.cat] || 0) + i.amount);
+    const parts = Object.entries(by).sort((a, b) => b[1] - a[1]);
+    const delta = (cur, old, light) => { if (!(old > 0)) return `<span class="dl ${light ? 'lt' : ''}">nuevo</span>`; const p = Math.round((cur - old) / old * 100);
+      if (!p) return `<span class="dl ${light ? 'lt' : ''}">igual</span>`; return `<span class="dl ${p > 0 ? 'up' : 'down'} ${light ? 'lt' : ''}">${ic(p > 0 ? 'arrow_upward' : 'arrow_downward')}${Math.abs(p)}%</span>`; };
+    const card = ([c, v], big) => { const k = catInfo(c), pct = Math.round(v / total * 100);
+      return `<button class="ccard ${big ? 'big' : ''} ${gcat === c ? 'sel' : ''}" style="${big ? `background:linear-gradient(135deg,${k.color},${shade(k.color, .35)});color:#fff` : `background:${tint(k.color, .13)}`}" data-act="gcatset" data-c="${c}" aria-pressed="${gcat === c}" aria-label="${esc(k.name)}, ${money(v)}">
+        <span class="ctop"><span class="cic" style="background:${big ? 'rgba(255,255,255,.22)' : k.color}">${ic(k.icon)}</span>${delta(v, byPrev[c], big)}</span>
+        <b class="cn">${esc(k.name)}</b><b class="cv">${money(v)}</b><span class="cm">${pct}% del total</span><i class="cb"><u style="width:${pct}%;background:${big ? '#fff' : k.color}"></u></i></button>`; };
+    const cmpTxt = totalPrev > 0 ? `${Math.abs(Math.round((total - totalPrev) / totalPrev * 100))}% ${total >= totalPrev ? 'más' : 'menos'} que ${plabel.toLowerCase()}` : `Sin gastos en ${plabel.toLowerCase()} para comparar`;
+    const left = sum(inc) - total;
+    let acc = 0; const segs = parts.map(([c, v]) => { const p = v / total * 100, x = `<circle cx="18" cy="18" r="15.9155" fill="none" stroke="${catInfo(c).color}" stroke-width="5" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${25 - acc}"/>`; acc += p; return x; }).join('');
+    const shown = items.filter(i => !gcat || i.cat === gcat), dayTot = {}; shown.filter(i => i.type === 'expense').forEach(i => dayTot[i.date] = (dayTot[i.date] || 0) + i.amount);
+    let last = ''; const list = shown.map(i => { let h = ''; if (i.date !== last) { last = i.date; h = `<div class="top" style="margin:16px 4px 8px"><b>${dlabel(i.date)}</b><span class="sub">${dayTot[i.date] ? '-' + money(dayTot[i.date]) : ''}</span></div>`; } return h + rowTx(i); }).join('');
     return `<div class="seg2">${[['dia','Día'],['semana','Semana'],['mes','Mes']].map(([k, t]) => `<button class="${k === gp ? 'on' : ''}" data-act="gper" data-p="${k}">${t}</button>`).join('')}</div>
       <div class="top" style="margin:12px 4px"><button class="soft" data-act="gnav" data-n="-1" aria-label="Anterior">${ic('chevron_left')}</button><b>${label}</b><button class="soft" data-act="gnav" data-n="1" ${goff >= 0 ? 'disabled style="opacity:.35"' : ''} aria-label="Siguiente">${ic('chevron_right')}</button></div>
-      <div class="card"><div class="dwrap"><svg viewBox="-1 -1 38 38" class="donut" role="img" aria-label="Gastos por categoría"><circle cx="18" cy="18" r="15.9155" fill="none" stroke="#ebefed" stroke-width="5"/>${segs}</svg><div class="dc"><small>Gastos</small><b>${money(total)}</b></div></div>
-      ${parts.map(([c, v]) => { const k = catInfo(c); return `<div class="lg"><span class="ci sm" style="background:${k.color}">${ic(k.icon)}</span><span style="flex:1">${esc(k.name)}</span><span class="sub">${Math.round(v / total * 100)}%</span><b>${money(v)}</b></div>`; }).join('') || '<p class="sub" style="text-align:center;margin:8px 0">Sin gastos en este período.</p>'}</div>
-      <div class="grid2"><div class="card"><span class="sub">Ingresos</span><b class="pos" style="display:block;font-size:1.3rem">${money(sum(inc))}</b></div><div class="card"><span class="sub">Gastos</span><b class="neg" style="display:block;font-size:1.3rem">${money(total)}</b></div></div>
+      <div class="hero"><div class="top"><p>Gastado</p>${totalPrev > 0 ? `<span class="pill ${total > totalPrev ? 'bad' : ''}">${total > totalPrev ? '▲' : '▼'} ${Math.abs(Math.round((total - totalPrev) / totalPrev * 100))}%</span>` : ''}</div>
+        <div class="big">${money(total)}</div><p>${cmpTxt}</p>
+        <div class="hrow"><div><small>Ingresos</small><b>${money(sum(inc))}</b></div><div><small>Te queda</small><b class="${left < 0 ? 'neg' : ''}">${money(left)}</b></div></div></div>
+      ${parts.length ? `<h3 style="margin-top:20px">Por categoría</h3><div class="cgrid">${parts.map((p, i) => card(p, i === 0)).join('')}</div>
+        <details class="card" style="margin-top:12px"><summary>Ver gráfica circular</summary><div class="dwrap" style="margin-top:12px"><svg viewBox="-1 -1 38 38" class="donut" role="img" aria-label="Gastos por categoría"><circle cx="18" cy="18" r="15.9155" fill="none" stroke="#ebefed" stroke-width="5"/>${segs}</svg><div class="dc"><small>Gastos</small><b>${money(total)}</b></div></div></details>`
+        : '<div class="card dim sub" style="margin-top:14px">Sin gastos en este período.</div>'}
+      <div class="top" style="margin:22px 4px 4px"><h3 style="margin:0">Movimientos</h3>${gcat ? `<button class="soft" data-act="gcatset" data-c="${gcat}">${esc(catInfo(gcat).name)} ${ic('close')}</button>` : ''}</div>
       ${list || '<div class="card dim sub">Aún no hay movimientos en este período.</div>'}`;
   },
   libreta() { return `<h1>Libreta</h1>` + libretaHTML(); },
@@ -123,7 +140,7 @@ const VIEWS = {
       <button class="big-btn">${ic('save')}Guardar cambios</button></form>
       <div class="sec">${ic('account_balance_wallet')}Saldo real actual</div><form class="card" data-form="balance"><div class="lbl">Tu saldo en cuenta ahora mismo</div><div class="field">$<input name="b" type="number" step="any" inputmode="decimal" value="${S.balance}" aria-label="Saldo real"></div>
       <p class="sub" style="margin:0 0 12px">Actualízalo cuando no coincida con tu dinero real.</p><button class="big-btn dark">${ic('sync')}Actualizar saldo</button></form>
-      ${catSection()}${syncSection()}${remSection()}${backupSection()}<div class="sec">${ic('shield')}Copia de seguridad y privacidad</div><div class="card"><p class="sub" style="margin:0">Tus datos viven solo en este dispositivo. Puedes exportarlos o restaurarlos cuando quieras.</p>
+      ${catSection()}${syncSection()}${remSection()}${quickSection()}${backupSection()}<div class="sec">${ic('shield')}Copia de seguridad y privacidad</div><div class="card"><p class="sub" style="margin:0">Tus datos viven solo en este dispositivo. Puedes exportarlos o restaurarlos cuando quieras.</p>
       <button class="li" data-act="export"><span class="ico">${ic('download')}</span><div><b>Exportar datos</b><small>Descarga JSON local</small></div>${ic('chevron_right')}</button>
       <label class="li" style="cursor:pointer"><span class="ico">${ic('upload')}</span><div><b>Importar respaldo</b><small>Restaurar historial previo</small></div>${ic('chevron_right')}<input type="file" id="imp" accept=".json" hidden></label>
       <button class="li danger" data-act="reset"><span class="ico">${ic('delete_forever')}</span><div><b>Borrar todos los datos</b><small style="color:var(--err)">Reiniciar base local de Alcanza</small></div>${ic('warning')}</button></div>
@@ -182,6 +199,13 @@ function backupSection() {
     ${list.map(b => `<div class="mvr" style="background:var(--low);margin-top:8px"><div style="flex:1;min-width:0"><b>${esc(b.reason)}</b><div class="sub">${when(b.at)}</div><div class="sub">${describeState(b.state)}</div></div><button class="soft" data-act="restore" data-id="${b.id}">Restaurar</button></div>`).join('') || '<p class="sub">Aún no hay copias; se crearán solas.</p>'}
     <p class="sub" style="margin:12px 0 0">Última copia exportada a un archivo: ${days === null ? 'nunca' : days === 0 ? 'hoy' : 'hace ' + days + ' días'}.${days === null || days > 14 ? ' Conviene exportar una de vez en cuando.' : ''}</p></div>`;
 }
+function quickSection() {
+  if (!SyncConfig.get()) return '';
+  return `<div class="sec">${ic('bolt')}Gasto rápido (Atajos)</div><div class="card"><p class="sub" style="margin:0 0 6px">Registra gastos desde el Centro de control sin abrir Alcanza. Copia estos datos para armar el atajo en la app Atajos del iPhone.</p>
+    <button class="li" data-act="copy" data-k="url"><span class="ico">${ic('link')}</span><div><b>Copiar URL del script</b></div></button>
+    <button class="li" data-act="copy" data-k="token"><span class="ico">${ic('key')}</span><div><b>Copiar clave</b></div></button>
+    <button class="li" data-act="copy" data-k="cats"><span class="ico">${ic('category')}</span><div><b>Copiar categorías</b><small>Una por línea</small></div></button></div>`;
+}
 function syncSection() {
   const c = SyncConfig.get(), hora = c && c.lastSync ? new Date(c.lastSync).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
   return `<div class="sec">${ic('cloud_sync')}Sincronización <em>${c ? 'Conectado' : 'Sin conectar'}</em></div><form class="card" data-form="sync">
@@ -200,8 +224,20 @@ async function connect(url, token) {
     const r = await GoogleSheetsService.pull(cfg);
     if (hasData(r) && hasData(S)) { pendingConn = { cfg, remote: r }; return openChoose(); }   // hay datos en los dos lados: elige el usuario
     SyncConfig.set(cfg); if (hasData(r)) S = { ...DEFAULT_STATE(), ...r };
-    ensureMonths(S); await done('Sincronización conectada');
+    ensureMonths(S); await done('Sincronización conectada'); pullInbox();
   } catch (e) { toast('No se pudo conectar: ' + e.message); render(); }
+}
+async function pullInbox() { // gastos rápidos que llegaron desde el atajo del iPhone
+  if (!SyncConfig.get() || pullInbox.busy || !S) return; pullInbox.busy = true;
+  try {
+    const items = await GoogleSheetsService.call('inbox'); if (!items || !items.length) return;
+    let n = 0;
+    items.forEach(q => { if (S.transactions.some(t => t.qid === q.id)) return;   // ya aplicado antes
+      const c = S.categories.find(x => x.name.toLowerCase() === String(q.cat || '').toLowerCase()) || S.categories.find(x => x.name === 'Otros') || S.categories[0];
+      S.transactions.push({ id: uid(), qid: q.id, type: 'expense', amount: q.amount, cat: c ? c.id : 'otros', date: q.date, note: q.note || '' }); S.balance -= q.amount; n++; });
+    if (n) { await save(); render(); toast(`${n} gasto${n > 1 ? 's' : ''} rápido${n > 1 ? 's' : ''} agregado${n > 1 ? 's' : ''}`); }
+    await GoogleSheetsService.call('ack', items.map(q => q.id));
+  } catch (e) { console.warn('Bandeja:', e); } finally { pullInbox.busy = false; }
 }
 function openChoose() {
   const { remote } = pendingConn, when = t => t ? new Date(t).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : 'sin fecha';
@@ -311,6 +347,7 @@ const actions = {
     S.balance += inc ? amount : -amount; closeSheet(); done(inc ? 'Ingreso registrado' : 'Gasto registrado'); },
   deltx: d => { const x = S.transactions.find(t => t.id === d.id); if (!confirm('¿Eliminar este movimiento? El saldo se ajustará.')) return;
     S.balance += x.type === 'income' ? -x.amount : x.amount; S.transactions = S.transactions.filter(t => t !== x); closeSheet(); done(); },
+  gcatset: d => { gcat = gcat === d.c ? null : d.c; render(); },
   gper: d => { gp = d.p; goff = 0; render(); }, gnav: d => { goff = Math.min(0, goff + +d.n); render(); },
   catren: d => { const c = S.categories.find(x => x.id === d.id), n = prompt('Nuevo nombre', c.name); if (n && n.trim()) { c.name = n.trim(); done(); } },
   catdel: d => { const c = S.categories.find(x => x.id === d.id); if (confirm(`¿Eliminar la categoría "${c.name}"? Sus movimientos pasarán a "Otros".`)) { S.categories = S.categories.filter(x => x !== c); done(); } },
@@ -327,13 +364,15 @@ const actions = {
   ndel: d => { if (confirm('¿Eliminar esta anotación?')) { S.notes = S.notes.filter(x => x.id !== d.id); done(); } },
   remtest: async () => { try { toast('Creando aviso de prueba…'); toast(await GoogleSheetsService.test(Intl.DateTimeFormat().resolvedOptions().timeZone), 7000); } catch (e) { toast('No se pudo: ' + e.message, 6000); } },
   usehoja: () => { const { cfg, remote } = pendingConn; BackupService.add(S, 'Datos de este dispositivo antes de usar los de la hoja'); S = { ...DEFAULT_STATE(), ...remote };
-    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('Datos de la hoja cargados'); },
+    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('Datos de la hoja cargados'); pullInbox(); },
   usephone: () => { const { cfg, remote } = pendingConn; BackupService.add(remote, 'Datos de la hoja antes de reemplazarlos');
-    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('La hoja se actualizó con los datos de este dispositivo'); },
+    SyncConfig.set(cfg); pendingConn = null; ensureMonths(S); closeSheet(); done('La hoja se actualizó con los datos de este dispositivo'); pullInbox(); },
   cancelconn: () => { pendingConn = null; closeSheet(); toast('Conexión cancelada. No se cambió nada.'); },
   restore: d => { const b = BackupService.list().find(x => x.id === d.id);
     if (!b || !confirm(`¿Restaurar la copia del ${new Date(b.at).toLocaleString('es-CO')}? Tus datos actuales se guardarán como copia antes de reemplazarlos.`)) return;
     BackupService.add(S, 'Antes de restaurar una copia'); S = { ...DEFAULT_STATE(), ...JSON.parse(JSON.stringify(b.state)) }; ensureMonths(S); done('Copia restaurada'); },
+  copy: async d => { const c = SyncConfig.get(), txt = d.k === 'url' ? c.url : d.k === 'token' ? c.token : S.categories.map(x => x.name).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Copiado'); } catch { toast('No se pudo copiar'); } },
   syncoff: () => { SyncConfig.clear(); render(); toast('Desconectado'); },
   reset: () => { if (confirm('Se borrará todo' + (SyncConfig.get() ? ', también en tu hoja de Google' : '') + '. ¿Continuar?')) { BackupService.add(S, 'Antes de borrar todos los datos'); S = DEFAULT_STATE(); done('Datos borrados (queda una copia en Ajustes)'); } }
 };
@@ -375,7 +414,7 @@ matchMedia('(min-width:1100px)').addEventListener('change', () => { if (S) rende
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 document.addEventListener('visibilitychange', async () => { if (document.hidden || !S) return;
   const r = await DataService.pullIfNewer(S); if (r) S = r;
-  const n = S.payments.length; ensureMonths(S); if (S.payments.length !== n) await save(); render(); });
+  const n = S.payments.length; ensureMonths(S); if (S.payments.length !== n) await save(); render(); pullInbox(); });
 window.onerror = (m, u, l) => { $('#view').innerHTML = `<p style="color:#ba1a1a">Error: ${m} (línea ${l})</p>`; };
-(async () => { S = await DataService.load(); BackupService.daily(S); const n0 = S.payments.length; ensureMonths(S); if (S.payments.length !== n0) await save();
+(async () => { S = await DataService.load(); BackupService.daily(S); pullInbox(); setInterval(() => { if (!document.hidden) pullInbox(); }, 30000); const n0 = S.payments.length; ensureMonths(S); if (S.payments.length !== n0) await save();
   DataService.onStatus = () => { if (tab === 'ajustes' && !document.activeElement.matches('input')) render(); }; window.dispatchEvent(new Event('hashchange')); })();

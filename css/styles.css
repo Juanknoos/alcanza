@@ -87,3 +87,13 @@ select{font:inherit;padding:12px 14px;border:0;border-radius:99px;background:var
 *{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button,.mvr,.lr,.gh,.wd,.qc,#tabs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input:not([type=checkbox]),select,textarea{font-size:max(16px,1em)}
+
+/* Gastos: tarjetas grandes por categoría */
+.hero .hrow{display:flex;gap:12px;margin-top:14px}.hero .hrow>div{flex:1;background:#ffffff14;border-radius:16px;padding:10px 12px}.hero .hrow small{display:block;color:#c9d6d0}.hero .hrow b{font-size:1.15rem}.hero .hrow b.neg{color:#ffb4ab}
+.cgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ccard{display:grid;gap:2px;text-align:left;padding:14px;border-radius:24px;color:var(--ink);border:2px solid transparent;min-width:0}.ccard.big{grid-column:1/-1;padding:18px}.ccard.sel{border-color:var(--ink)}
+.ctop{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.cic{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:#fff}.ccard.big .cic{width:52px;height:52px}
+.cn{font-size:.95rem;opacity:.85}.cv{font-size:1.35rem;letter-spacing:-.02em}.ccard.big .cv{font-size:2rem}.cm{font-size:.8rem;opacity:.75}
+.cb{display:block;height:8px;border-radius:99px;background:rgba(0,0,0,.1);margin-top:8px;overflow:hidden}.ccard.big .cb{background:rgba(255,255,255,.28)}.cb u{display:block;height:100%;border-radius:99px;text-decoration:none}
+.dl{display:inline-flex;align-items:center;gap:2px;font-size:.78rem;font-weight:700;border-radius:99px;padding:2px 8px;background:rgba(0,0,0,.07)}.dl .material-symbols-outlined{font-size:14px}
+.dl.up{background:var(--errc);color:#93000a}.dl.down{background:var(--pf);color:#00513d}.dl.lt{background:rgba(255,255,255,.25);color:#fff}
